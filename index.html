@@ -290,6 +290,43 @@
       color: var(--muted);
     }
 
+    /* ── 收益率筛选栏 ── */
+    .filter-bar {
+      display: none;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 12px 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      margin-bottom: 14px;
+      font-size: 14px;
+    }
+
+    .filter-bar.visible { display: flex; }
+
+    .filter-label { font-weight: 600; color: var(--text); }
+    .filter-op, .filter-unit { color: var(--muted); }
+
+    .filter-select, .filter-input {
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 14px;
+      background: #fff;
+      outline: none;
+    }
+
+    .filter-select:focus, .filter-input:focus { border-color: var(--primary); }
+    .filter-input { width: 90px; }
+
+    .filter-reset {
+      padding: 7px 14px;
+      margin-left: auto;
+      font-size: 13px;
+    }
+
     .table-wrap {
       display: none;
       background: var(--surface);
@@ -494,6 +531,19 @@
       <div class="count-tag" id="countTag"></div>
     </div>
 
+    <!-- 收益率筛选栏：在已查出的基金里按收益率过滤，纯前端过滤不再请求接口 -->
+    <div class="filter-bar" id="filterBar">
+      <span class="filter-label">按收益率筛选：</span>
+      <select id="filterDim" class="filter-select">
+        <option value="SYL_Y">近1月收益</option>
+        <option value="SYL_6Y">近6月收益</option>
+      </select>
+      <span class="filter-op">大于</span>
+      <input type="number" id="filterMin" class="filter-input" placeholder="如 5" step="0.1">
+      <span class="filter-unit">%</span>
+      <button id="filterReset" class="btn-clear filter-reset" type="button">重置</button>
+    </div>
+
     <div class="table-wrap" id="tableWrap">
       <table>
         <thead id="tableHead">
@@ -580,11 +630,16 @@
     const errorState   = document.getElementById('errorState');
     const errorTitle   = document.getElementById('errorTitle');
     const errorMsg     = document.getElementById('errorMsg');
+    const filterBar    = document.getElementById('filterBar');
+    const filterDim    = document.getElementById('filterDim');
+    const filterMin    = document.getElementById('filterMin');
+    const filterReset  = document.getElementById('filterReset');
 
     // ─────────────────────────────────────────────
     // 状态
     // ─────────────────────────────────────────────
     let selectedStocks = [];   // [{code, name}]
+    let lastFunds = [];        // 最近一次查询的完整结果，收益率筛选基于它做前端过滤
     let suggestTimer = null;
     let currentPage = 1;
     let jsonpId = 0;
@@ -918,6 +973,39 @@
       window.scrollTo({ top: tableWrap.offsetTop - 20, behavior: 'smooth' });
     }
 
+    // 按收益率过滤 lastFunds 并重新渲染。纯前端过滤，不请求接口。
+    // 空输入 = 不过滤；填了数字则只保留 "该维度收益率 > 阈值" 的基金。
+    function applyFilter() {
+      const dim = filterDim.value;              // SYL_Y(近1月) 或 SYL_6Y(近6月)
+      const raw = filterMin.value.trim();
+      const min = raw === '' ? null : Number(raw);
+
+      let filtered = lastFunds;
+      if (min !== null && !Number.isNaN(min)) {
+        // 收益率字段可能缺失或非数字，用 Number 转换后再比较；无效值视为不达标
+        filtered = lastFunds.filter(f => {
+          const v = Number(f[dim]);
+          return !Number.isNaN(v) && v > min;
+        });
+      }
+
+      const dimName = dim === 'SYL_Y' ? '近1月' : '近6月';
+      countTag.textContent = (min !== null && !Number.isNaN(min))
+        ? `共 ${lastFunds.length} 只，筛出 ${filtered.length} 只（${dimName}收益 > ${min}%）`
+        : `共 ${lastFunds.length} 只基金同时持有`;
+
+      if (!filtered.length) {
+        // 有原始数据但筛不出结果：显示提示，而不是空表
+        tableWrap.classList.remove('visible');
+        pagination.classList.remove('visible');
+        emptyState.classList.add('visible');
+      } else {
+        emptyState.classList.remove('visible');
+        tableWrap.classList.add('visible');
+        renderPage(filtered, 1);
+      }
+    }
+
     // ─────────────────────────────────────────────
     // UI 状态管理
     // ─────────────────────────────────────────────
@@ -926,6 +1014,7 @@
 
     function hideAllResults() {
       resultHeader.classList.remove('visible');
+      filterBar.classList.remove('visible');
       tableWrap.classList.remove('visible');
       pagination.classList.remove('visible');
       emptyState.classList.remove('visible');
@@ -969,10 +1058,14 @@
         resultHeader.classList.add('visible');
         const names = selectedStocks.map(s => `<strong>${escapeHtml(s.name)}</strong>`).join(' ＋ ');
         stockInfo.innerHTML = `查询目标：${names}`;
-        countTag.textContent = `共 ${allFunds.length} 只基金同时持有`;
+
+        // 存下完整结果并重置筛选条件，供收益率筛选反复过滤（不再请求接口）
+        lastFunds = allFunds;
+        filterMin.value = '';
+        filterBar.classList.add('visible');
 
         tableWrap.classList.add('visible');
-        renderPage(allFunds, 1);
+        applyFilter();
 
       } catch (err) {
         showError('查询失败', err.message || '请检查网络后重试');
@@ -1006,8 +1099,15 @@
 
     searchBtn.addEventListener('click', doQuery);
 
+    // 收益率筛选：切换维度或修改数值时实时过滤；重置按钮清空条件
+    filterDim.addEventListener('change', applyFilter);
+    filterMin.addEventListener('input', applyFilter);
+    filterReset.addEventListener('click', () => { filterMin.value = ''; applyFilter(); });
+
     clearBtn.addEventListener('click', () => {
       selectedStocks = [];
+      lastFunds = [];       // 清空结果，避免残留数据被筛选栏引用
+      filterMin.value = '';
       renderTags();
       tagInput.value = '';
       hideAllResults();
