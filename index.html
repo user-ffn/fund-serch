@@ -614,6 +614,30 @@
     }
 
     // ─────────────────────────────────────────────
+    // 并发控制 & 重试（避免瞬间高并发触发东方财富接口的 IP 限流）
+    // ─────────────────────────────────────────────
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+    // 限制并发数：把一批任务按 concurrency 个一组滚动执行，
+    // 而不是 Promise.all 一次性全部打出去，从根本上降低被限流的概率
+    async function mapWithConcurrency(items, worker, concurrency = 3) {
+      const results = new Array(items.length);
+      let cursor = 0;
+      async function runner() {
+        while (cursor < items.length) {
+          const idx = cursor++;
+          results[idx] = await worker(items[idx], idx);
+        }
+      }
+      const pool = Array.from(
+        { length: Math.min(concurrency, items.length) },
+        runner
+      );
+      await Promise.all(pool);
+      return results;
+    }
+
+    // ─────────────────────────────────────────────
     // 工具函数
     // ─────────────────────────────────────────────
     function escapeHtml(str) {
@@ -740,25 +764,33 @@
       const total = first.total;
       const allData = [...first.list];
       const totalPages = Math.ceil(total / PAGE_SIZE);
-      const promises = [];
-      for (let p = 2; p <= Math.min(totalPages, 20); p++) {
-        promises.push(fetchFundsPage(stock, p));
-      }
-      const rest = await Promise.all(promises);
+      // 剩余页码 2..N；不再 Promise.all 一次性全打，改为每次最多 3 个并发，
+      // 显著降低单只股票瞬时请求量，避免累加多只股票后触发东方财富 IP 限流
+      const restPages = [];
+      for (let p = 2; p <= Math.min(totalPages, 20); p++) restPages.push(p);
+      const rest = await mapWithConcurrency(restPages, p => fetchFundsPage(stock, p), 3);
       rest.forEach(r => allData.push(...r.list));
       return allData;   // [{FCODE, SHORTNAME, ZJZBL, ...}]
     }
 
-    async function fetchFundsPage(stock, pageIndex) {
+    async function fetchFundsPage(stock, pageIndex, retries = 2) {
       const params = new URLSearchParams({
         pageIndex: String(pageIndex), pageSize: String(PAGE_SIZE),
         sortName: 'ZJZBL', sortType: 'DESC',
         deviceid: '1', version: '6.9.9', product: 'EFund', plat: 'Iphone',
         name: stock.name, code: stock.code,
       });
-      const data = await jsonp(`${FUND_API_URL}?${params}`);
-      if (!data?.Success) throw new Error(data?.ErrMsg || '接口返回异常');
-      return { list: data.Datas?.Datas || [], total: data.TotalCount || 0 };
+      // 被限流/网络抖动时不直接报错，退避后重试；指数退避（500ms→1000ms）
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const data = await jsonp(`${FUND_API_URL}?${params}`);
+          if (!data?.Success) throw new Error(data?.ErrMsg || '接口返回异常');
+          return { list: data.Datas?.Datas || [], total: data.TotalCount || 0 };
+        } catch (err) {
+          if (attempt >= retries) throw err;
+          await sleep(500 * (attempt + 1));
+        }
+      }
     }
 
     // 计算多股票交集，并为每个基金附带各股票持仓
