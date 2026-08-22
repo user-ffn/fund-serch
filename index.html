@@ -281,6 +281,7 @@
 
     .stock-info { font-size: 15px; }
     .stock-info strong { color: var(--primary); }
+    .result-note { display: block; margin-top: 3px; font-size: 12px; color: var(--muted); }
 
     .count-tag {
       background: #f3f4f6;
@@ -381,29 +382,6 @@
     .return-pos { color: var(--danger); }
     .return-neg { color: var(--success); }
 
-    /* ── 板块标签 ── */
-    .sector-tag {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 6px;
-      font-size: 11px;
-      font-weight: 600;
-      white-space: nowrap;
-      margin-left: 6px;
-      vertical-align: middle;
-    }
-
-    .sector-新能源   { background:#fef9c3; color:#854d0e; }
-    .sector-科技     { background:#dbeafe; color:#1e40af; }
-    .sector-消费     { background:#dcfce7; color:#166534; }
-    .sector-医药     { background:#fce7f3; color:#9d174d; }
-    .sector-金融     { background:#ede9fe; color:#5b21b6; }
-    .sector-制造     { background:#ffedd5; color:#9a3412; }
-    .sector-指数     { background:#f1f5f9; color:#475569; }
-    .sector-混合     { background:#f0fdf4; color:#065f46; }
-    .sector-债券     { background:#f8fafc; color:#64748b; }
-    .sector-其他     { background:#f3f4f6; color:#6b7280; }
-
     /* ── 多股票持仓mini表 ── */
     .holdings-mini {
       display: flex;
@@ -496,7 +474,7 @@
     <header>
       <div class="badge">天天基金 · 公开数据</div>
       <h1>股票选基查询</h1>
-      <p class="subtitle">输入一个或多个公司名称，查询同时持有这些股票的公募基金</p>
+      <p class="subtitle">输入公司名称或股票代码，查询同时持有这些股票的公募基金</p>
     </header>
 
     <div class="search-card">
@@ -507,7 +485,7 @@
               type="text"
               id="tagInput"
               class="tag-input"
-              placeholder="输入公司名称或股票代码，回车添加…"
+              placeholder="输入公司名称或股票代码，可用空格或逗号分隔…"
               autocomplete="off"
             >
           </div>
@@ -518,7 +496,7 @@
           <button id="clearBtn" class="btn-clear" type="button">清空</button>
         </div>
       </div>
-      <p class="hint">可同时添加多只股票，查询结果将只显示同时持有全部所选股票的基金 · 数据来源：东方财富/天天基金网</p>
+      <p class="hint">最多输入 5 家公司；查询结果仅显示同时持有全部目标股票的基金 · 数据来源：东方财富/天天基金网</p>
     </div>
 
     <div class="status-bar" id="statusBar">
@@ -564,8 +542,8 @@
 
     <div class="empty" id="emptyState">
       <div class="empty-icon">📭</div>
-      <h3>未找到同时持有所有目标股票的基金</h3>
-      <p>尝试减少搜索的股票数量，或换个组合试试</p>
+      <h3 id="emptyTitle">未找到同时持有所有目标股票的基金</h3>
+      <p id="emptyMsg">可尝试减少一家公司后重新查询；基金持仓披露存在滞后，结果仅供研究参考</p>
     </div>
 
     <div class="error-box" id="errorState">
@@ -575,7 +553,7 @@
     </div>
 
     <footer>
-      数据来自 <a href="https://fund.eastmoney.com/" target="_blank" rel="noopener">天天基金网</a> 公开接口，仅供参考，不构成投资建议
+      数据来自 <a href="https://fund.eastmoney.com/" target="_blank" rel="noopener">天天基金网</a> 公开接口；为控制接口请求，单家公司最多查询 1,000 条持仓记录，仅供参考，不构成投资建议
     </footer>
   </div>
 
@@ -584,30 +562,9 @@
     // 常量
     // ─────────────────────────────────────────────
     const PAGE_SIZE = 50;
+    const MAX_STOCKS = 5;
     const STOCK_SEARCH_URL = 'https://searchapi.eastmoney.com/api/suggest/get';
     const FUND_API_URL = 'https://fundztapi.eastmoney.com/FundSpecialApiNew/FundSpecialApiGpGetFunds';
-
-    // ─────────────────────────────────────────────
-    // 板块关键词匹配规则
-    // ─────────────────────────────────────────────
-    const SECTOR_RULES = [
-      { label: '新能源', keywords: ['新能源','光伏','储能','电池','清洁','碳中和','绿色','风能','太阳能'] },
-      { label: '科技',   keywords: ['科技','芯片','半导体','人工智能','AI','信息','互联网','数字','云计算','TMT','成长','创新','智能'] },
-      { label: '医药',   keywords: ['医药','生物','健康','医疗','医美','基因','创新药'] },
-      { label: '消费',   keywords: ['消费','食品','白酒','零售','餐饮','日常','生活'] },
-      { label: '金融',   keywords: ['金融','银行','证券','保险','价值','红利','dividend'] },
-      { label: '制造',   keywords: ['制造','工业','机械','化工','材料','资源','钢铁','有色'] },
-      { label: '指数',   keywords: ['指数','ETF','沪深300','中证','上证','深证','500','1000','创业板','科创'] },
-      { label: '债券',   keywords: ['债券','债','固收','纯债','货币'] },
-      { label: '混合',   keywords: ['混合','平衡','配置','灵活'] },
-    ];
-
-    function getSector(fundName) {
-      for (const rule of SECTOR_RULES) {
-        if (rule.keywords.some(kw => fundName.includes(kw))) return rule.label;
-      }
-      return '其他';
-    }
 
     // ─────────────────────────────────────────────
     // DOM 引用
@@ -627,6 +584,8 @@
     const resultBody   = document.getElementById('resultBody');
     const pagination   = document.getElementById('pagination');
     const emptyState   = document.getElementById('emptyState');
+    const emptyTitle   = document.getElementById('emptyTitle');
+    const emptyMsg     = document.getElementById('emptyMsg');
     const errorState   = document.getElementById('errorState');
     const errorTitle   = document.getElementById('errorTitle');
     const errorMsg     = document.getElementById('errorMsg');
@@ -643,6 +602,7 @@
     let suggestTimer = null;
     let currentPage = 1;
     let jsonpId = 0;
+    let pendingConfirmations = [];
 
     // ─────────────────────────────────────────────
     // JSONP 工具
@@ -705,11 +665,6 @@
 
     function marketLabel(item) { return item.securityTypeName || item.Classify || ''; }
 
-    function isAshare(item) {
-      const label = marketLabel(item);
-      return /^(沪A|深A|京A|A股)/.test(label) || item.Classify === 'AStock';
-    }
-
     function formatPercent(value, withSign = false) {
       if (value === null || value === undefined || value === '') return '—';
       const num = Number(value);
@@ -738,7 +693,7 @@
       }));
     }
 
-    function renderSuggestions(items) {
+    function renderSuggestions(items, onSelect = null) {
       if (!items.length) { suggestionsEl.classList.remove('visible'); return; }
       suggestionsEl.innerHTML = items.map((item, i) => `
         <div class="suggestion-item" data-index="${i}">
@@ -747,7 +702,10 @@
         </div>`).join('');
       suggestionsEl.classList.add('visible');
       suggestionsEl.querySelectorAll('.suggestion-item').forEach(el => {
-        el.addEventListener('click', () => addStockTag(items[Number(el.dataset.index)]));
+        el.addEventListener('click', () => {
+          const stock = items[Number(el.dataset.index)];
+          if (addStockTag(stock)) onSelect?.(stock);
+        });
       });
     }
 
@@ -758,13 +716,19 @@
       if (selectedStocks.find(s => s.code === stock.code)) {
         tagInput.value = '';
         suggestionsEl.classList.remove('visible');
-        return;
+        return true;
+      }
+      if (selectedStocks.length >= MAX_STOCKS) {
+        showError('最多查询 5 家公司', '请移除一个已选公司后再添加，避免查询范围过大影响结果与接口稳定性');
+        return false;
       }
       selectedStocks.push(stock);
       renderTags();
       tagInput.value = '';
       suggestionsEl.classList.remove('visible');
+      errorState.classList.remove('visible');
       tagInput.focus();
+      return true;
     }
 
     function removeStockTag(code) {
@@ -782,32 +746,110 @@
         tagsArea.insertBefore(tag, tagInput);
         tag.querySelector('.tag-remove').addEventListener('click', () => removeStockTag(stock.code));
       });
-      tagInput.placeholder = selectedStocks.length ? '继续添加…' : '输入公司名称或股票代码，回车添加…';
+      tagInput.placeholder = selectedStocks.length ? '继续添加（最多 5 家）…' : '输入公司名称或股票代码，可用空格或逗号分隔…';
+    }
+
+    function parseStockTerms(value) {
+      // 社交媒体线索常以空格、换行或标点分隔；统一拆分能减少逐个添加的重复操作。
+      return [...new Set(value.split(/[\s,，、;；]+/).map(item => item.trim()).filter(Boolean))];
+    }
+
+    async function matchStock(keyword) {
+      const text = keyword.trim();
+      if (!text) return { type: 'empty' };
+
+      if (isAshareCode(text)) {
+        return { type: 'matched', stock: { code: text, name: text, securityTypeName: 'A股' } };
+      }
+
+      const results = await searchStocks(text);
+      if (!results.length) return { type: 'not-found', text };
+      // 不按市场替用户偏好筛选：精确匹配优先，其余歧义项由用户确认，避免查错公司。
+      const exact = results.find(stock => stock.name === text || stock.code === text);
+      if (exact) return { type: 'matched', stock: exact };
+      if (results.length === 1) return { type: 'matched', stock: results[0] };
+      return { type: 'ambiguous', text, items: results };
+    }
+
+    function showNextConfirmation() {
+      const current = pendingConfirmations[0];
+      if (!current) {
+        tagInput.value = '';
+        suggestionsEl.classList.remove('visible');
+        errorState.classList.remove('visible');
+        tagInput.focus();
+        return;
+      }
+      tagInput.value = current.text;
+      renderSuggestions(current.items, () => {
+        pendingConfirmations.shift();
+        showNextConfirmation();
+      });
+      showError('请确认公司', `“${current.text}”匹配到多个股票，请从下方候选中选择后再查询`);
     }
 
     async function resolveAndAdd(keyword) {
-      const text = keyword.trim();
-      if (!text) return;
-
-      if (isAshareCode(text)) {
-        addStockTag({ code: text, name: text, securityTypeName: 'A股' });
-        return;
+      if (selectedStocks.length >= MAX_STOCKS) {
+        showError('最多查询 5 家公司', '请移除一个已选公司后再添加，避免查询范围过大影响结果与接口稳定性');
+        return false;
       }
-
+      showStatus('正在匹配股票…');
       try {
-        showStatus('正在匹配股票…');
-        const results = await searchStocks(text);
-        hideStatus();
-        if (!results.length) { showError('未找到匹配', `没有找到"${text}"，请换个关键词`); return; }
-        const ashares = results.filter(isAshare);
-        const exact = [...ashares, ...results].find(s => s.name === text || s.code === text);
-        if (exact) { addStockTag(exact); return; }
-        if (ashares.length === 1) { addStockTag(ashares[0]); return; }
-        renderSuggestions(results);
+        const result = await matchStock(keyword);
+        if (result.type === 'matched') return addStockTag(result.stock);
+        if (result.type === 'ambiguous') {
+          pendingConfirmations = [result];
+          showNextConfirmation();
+          return false;
+        }
+        if (result.type === 'not-found') {
+          showError('未找到匹配', `没有找到“${result.text}”，请换个公司名称或股票代码`);
+        }
+        return false;
       } catch (err) {
-        hideStatus();
         showError('搜索失败', err.message);
+        return false;
+      } finally {
+        hideStatus();
       }
+    }
+
+    async function resolveBatchAndAdd(value) {
+      const terms = parseStockTerms(value);
+      if (terms.length <= 1) return resolveAndAdd(terms[0] || '');
+      if (selectedStocks.length + terms.length > MAX_STOCKS) {
+        showError('最多查询 5 家公司', `当前已添加 ${selectedStocks.length} 家，本次可再添加 ${MAX_STOCKS - selectedStocks.length} 家`);
+        return false;
+      }
+
+      const ambiguous = [];
+      const notFound = [];
+      for (let i = 0; i < terms.length; i++) {
+        showStatus(`正在匹配公司… (${i + 1}/${terms.length})`);
+        try {
+          const result = await matchStock(terms[i]);
+          if (result.type === 'matched') addStockTag(result.stock);
+          if (result.type === 'ambiguous') ambiguous.push(result);
+          if (result.type === 'not-found') notFound.push(result.text);
+        } catch (_) {
+          notFound.push(terms[i]);
+        }
+      }
+      hideStatus();
+
+      if (notFound.length) {
+        // 未匹配词条保留在输入框中，避免用户误以为它们已加入查询目标。
+        tagInput.value = notFound.join('、');
+        showError('部分公司未匹配', `未找到：${notFound.join('、')}。请修改后重新确认，再发起查询`);
+        return false;
+      }
+      if (ambiguous.length) {
+        pendingConfirmations = ambiguous;
+        showNextConfirmation();
+        return false;
+      }
+      tagInput.value = '';
+      return true;
     }
 
     // ─────────────────────────────────────────────
@@ -905,8 +947,6 @@
     function renderTable(funds, stocks) {
       const multiMode = stocks.length > 1;
       resultBody.innerHTML = funds.map(fund => {
-        const sector = getSector(fund.SHORTNAME);
-        const sectorTag = `<span class="sector-tag sector-${sector}">${sector}</span>`;
         const fundUrl = `https://fund.eastmoney.com/${fund.FCODE}.html`;
 
         let holdingCell = '';
@@ -930,7 +970,6 @@
           <td>${escapeHtml(fund.FCODE)}</td>
           <td>
             <a class="fund-link" href="${fundUrl}" target="_blank" rel="noopener">${escapeHtml(fund.SHORTNAME)}</a>
-            ${sectorTag}
           </td>
           ${holdingCell}
           <td class="${returnClass(fund.SYL_Y)}">${formatPercent(fund.SYL_Y, true)}</td>
@@ -998,7 +1037,7 @@
         // 有原始数据但筛不出结果：显示提示，而不是空表
         tableWrap.classList.remove('visible');
         pagination.classList.remove('visible');
-        emptyState.classList.add('visible');
+        showEmptyState('没有符合该收益条件的基金', '可调整收益率阈值后重新查看，不需要再次请求接口');
       } else {
         emptyState.classList.remove('visible');
         tableWrap.classList.add('visible');
@@ -1011,6 +1050,12 @@
     // ─────────────────────────────────────────────
     function showStatus(text) { statusBar.classList.add('visible'); statusText.textContent = text; }
     function hideStatus() { statusBar.classList.remove('visible'); }
+
+    function showEmptyState(title, message) {
+      emptyTitle.textContent = title;
+      emptyMsg.textContent = message;
+      emptyState.classList.add('visible');
+    }
 
     function hideAllResults() {
       resultHeader.classList.remove('visible');
@@ -1034,8 +1079,8 @@
     async function doQuery() {
       // 如果 input 还有未提交的文字，先尝试解析
       if (tagInput.value.trim()) {
-        await resolveAndAdd(tagInput.value.trim());
-        if (!selectedStocks.length) return;
+        const inputResolved = await resolveBatchAndAdd(tagInput.value.trim());
+        if (!inputResolved) return;
       }
 
       if (!selectedStocks.length) {
@@ -1051,13 +1096,17 @@
         hideStatus();
 
         if (!allFunds.length) {
-          emptyState.classList.add('visible');
+          showEmptyState(
+            '未找到同时持有所有目标股票的基金',
+            '可尝试减少一家公司后重新查询；基金持仓披露存在滞后，结果仅供研究参考'
+          );
           return;
         }
 
         resultHeader.classList.add('visible');
         const names = selectedStocks.map(s => `<strong>${escapeHtml(s.name)}</strong>`).join(' ＋ ');
-        stockInfo.innerHTML = `查询目标：${names}`;
+        const sortName = escapeHtml(selectedStocks[0].name);
+        stockInfo.innerHTML = `同时持有：${names}<span class="result-note">结果按“${sortName}”持仓占比从高到低排列</span>`;
 
         // 存下完整结果并重置筛选条件，供收益率筛选反复过滤（不再请求接口）
         lastFunds = allFunds;
@@ -1080,7 +1129,10 @@
     tagInput.addEventListener('input', () => {
       clearTimeout(suggestTimer);
       const value = tagInput.value.trim();
-      if (value.length < 2 || isAshareCode(value)) { suggestionsEl.classList.remove('visible'); return; }
+      if (selectedStocks.length >= MAX_STOCKS || parseStockTerms(value).length > 1 || value.length < 2 || isAshareCode(value)) {
+        suggestionsEl.classList.remove('visible');
+        return;
+      }
       suggestTimer = setTimeout(async () => {
         try { renderSuggestions(await searchStocks(value)); }
         catch (_) { suggestionsEl.classList.remove('visible'); }
@@ -1088,7 +1140,7 @@
     });
 
     tagInput.addEventListener('keydown', e => {
-      if (e.key === 'Enter') { e.preventDefault(); resolveAndAdd(tagInput.value); }
+      if (e.key === 'Enter') { e.preventDefault(); resolveBatchAndAdd(tagInput.value); }
       if (e.key === 'Escape') { suggestionsEl.classList.remove('visible'); }
       if (e.key === 'Backspace' && !tagInput.value && selectedStocks.length) {
         removeStockTag(selectedStocks[selectedStocks.length-1].code);
@@ -1107,6 +1159,7 @@
     clearBtn.addEventListener('click', () => {
       selectedStocks = [];
       lastFunds = [];       // 清空结果，避免残留数据被筛选栏引用
+      pendingConfirmations = [];
       filterMin.value = '';
       renderTags();
       tagInput.value = '';
